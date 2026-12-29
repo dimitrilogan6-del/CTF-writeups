@@ -1,50 +1,39 @@
-# Forensics et réseau
+# Reverse
 
-## depot.bundle (historique Git)
-Un secret supprimé reste dans les anciens commits.
-```bash
-git clone depot.bundle depot && cd depot
-git branch -a
-git log --all --oneline -- .ci/
-git log --all -p -S'JETON_ADMIN'
-echo '<BASE64_DU_JETON>' | base64 -d
-```
-> Résolu à partir d'un dump hexadécimal : commandes à relancer sur le fichier d'origine pour confirmer.
+Travailler sur une copie et exécuter les binaires inconnus dans une VM isolée.
 
-## Fil d'Ariane (EXIF)
-Relier photo, annonces et notes par le numéro de série (Fujifilm X-T30, `6B417416`).
-```bash
-exiftool photos/*.png | grep -E 'File Name|Camera Model|Serial'
-grep -l 6B417416 annonces/*.html
-grep -A2 kb_photo notes/*.html
-```
-Leurre : l'annonce 101 propose aussi un X-T30, avec un autre numéro. Les EXIF sont modifiables et ne prouvent pas seuls une culpabilité.
+## portes (ELF)
+Cent portes, une seule est la bonne.
+1. `file`, `strings -n 6`, `nm -C` : binaire non strippé, fonctions `main` et `verifie`. Les 100 chaînes visibles sont des leurres.
+2. `main` compare l'argument aux leurres, puis appelle `verifie`.
+3. `verifie` exige 26 caractères et teste 4 blocs de 8 octets : `bloc XOR cle == constante` (clé dans `.data`, 0x5020).
+4. Inversion : `bloc = constante XOR cle`, en petit-boutiste. Script : [portes.py](portes.py)
 
-## cage.zip (commentaire ZIP)
-Le code est dans le commentaire global de l'archive ; `perroquet.py` est un leurre.
-```bash
-unzip -z cage.zip
-echo '<HEX_DU_COMMENTAIRE>' | xxd -r -p
-```
+## chat (UPX + empreinte 64 bits)
+24 sauts H ou B.
+1. `upx -d chat -o chat_unpacked`
+2. `nm` et `objdump` : fonctions `empreinte`, `graine`, `dechiffre`, données `COFFRE`.
+3. Seulement 2^24 chemins : force brute en C. Script : [chat.c](chat.c) (`gcc -O2 chat.c -o chat_solve && ./chat_solve`)
 
-## pancarte.png (en-tête PNG abîmé)
-Signature effacée (octets 0 à 3) et `ihdr` en minuscules. Script : [repare_png.py](repare_png.py)
+Le flag est chiffré avec le chemin : forcer le saut avec gdb ne suffit pas.
 
-## compte-rendu.pdf (métadonnées)
-`exiftool compte-rendu.pdf`, puis décoder en base64 les champs `Keywords` (indice) et `Author` (flag).
+## tambour (UPX, anti-debug, VM)
+32 caractères attendus.
+1. `upx -d tambour -o tambour_unpacked` : pas de symboles.
+2. `ptrace(PTRACE_TRACEME)` bloque gdb et strace : analyse statique.
+3. Bytecode à 0x2240 :
 
-## reseau.pcap (ARP spoofing)
-Vraie passerelle : `192.0.2.1` (`00:1e:58:c6:68:21`).
-```bash
-tshark -r reseau.pcap -Y 'arp.opcode==2 && arp.src.proto_ipv4==192.0.2.1 && arp.src.hw_mac!=00:1e:58:c6:68:21' \
-  -T fields -e frame.number -e arp.src.hw_mac -e arp.dst.hw_mac | head
-tshark -r reseau.pcap -Y 'arp.opcode==1' -T fields -e arp.src.hw_mac -e arp.src.proto_ipv4
-```
-Usurpateur `b8:27:eb:ce:e4:7e`, premier poste trompé `192.0.2.21` (trame 142). La trame 69 est une fausse piste.
+| Opcode | Effet |
+|---|---|
+| `3c k` | charge le bloc k (16 octets) |
+| `7a k` | XOR avec la clé de ronde k |
+| `19` | S-box AES |
+| `e2` | permutation personnalisée (remplace ShiftRows) |
+| `55` | MixColumns |
+| `9d k` | compare au bloc attendu k |
+| `00` | fin |
 
-## journal.log (exfiltration dans les logs)
-Lignes `xfer=ID seq=N/TOTAL data=BASE64`. Le transfert 4843 est un PNG, `aeac` un leurre. Le PNG affiche une chaîne hexadécimale à décoder avec `xxd -r -p`.
-Script : [reconstruit.py](reconstruit.py) (non exécuté lors de la résolution, faite à la main).
+4. Mini-AES à 4 rondes, inversée ronde par ronde. Script : [tambour.py](tambour.py)
 
 ## À retenir
-Lire toutes les sources, vérifier les CRC, révoquer tout secret publié, activer l'inspection ARP dynamique.
+Commencer par `file` et `strings`, se méfier des chaînes visibles, préférer l'analyse statique face à l'anti-debug.
