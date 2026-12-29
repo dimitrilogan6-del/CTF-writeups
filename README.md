@@ -1,17 +1,23 @@
-# Encodage et langages ésotériques
+# Stéganographie
 
-## Invitation de mariage
-Un entier de 77 chiffres : c'est un texte converti en nombre (big-endian).
-```python
-n = 30453860950076901763361979452319441496571342247218933568150730148207422486909
-print(n.to_bytes((n.bit_length()+7)//8, 'big').decode())
+## proverbes.txt (SNOW)
+`cat -A` montre des tabulations et espaces en fin de ligne.
+```bash
+stegsnow proverbes.txt     # correct
+stegsnow -C proverbes.txt  # faux ici : le message n'est pas compressé
 ```
 
-## devise.txt (encodages en chaîne)
-Base64, Base85, hexadécimal, Base32, inversion, puis Base64. Script : [devise.py](devise.py)
+## phare.png (bloc PNG personnalisé)
+Leurres : commentaire base64, faux flag après `IEND`, LSB rouge, ZIP caché (bloc `arCh`).
+Le vrai message est dans le bloc `phAr`, chiffré en XOR avec `bassam`. Script : [phare.py](phare.py)
 
-## cahier.txt (Deadfish)
-Commandes `i` (+1), `d` (-1), `s` (carré), `o` (afficher). L'accumulateur revient à 0 s'il vaut -1 ou 256. Script : [deadfish.py](deadfish.py)
-
-## À retenir
-Identifier l'alphabet à chaque couche. Encoder n'est pas chiffrer.
+## Lagune Noire (stegsnow, trafic, OpenSSL)
+1. `stegsnow manifeste.txt` (sans mot de passe) révèle un indice et un message `U2FsdGVkX1...` (`Salted__`).
+2. Le mot de passe est le jeton `debug` visible dans le trafic (requête qui obtient un 200) :
+```bash
+tshark -r trafic.pcap -Y 'http.request.uri contains "debug"' -T fields -e frame.number -e ip.src -e http.request.uri
+```
+3. Déchiffrement :
+```bash
+echo '<MESSAGE_BASE64>' | openssl enc -d -aes-256-cbc -pbkdf2 -a -A -pass pass:<JETON_DEBUG>
+```
