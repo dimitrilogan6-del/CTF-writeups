@@ -1,23 +1,50 @@
-# Stéganographie
+# Forensics et réseau
 
-## proverbes.txt (SNOW)
-`cat -A` montre des tabulations et espaces en fin de ligne.
+## depot.bundle (historique Git)
+Un secret supprimé reste dans les anciens commits.
 ```bash
-stegsnow proverbes.txt     # correct
-stegsnow -C proverbes.txt  # faux ici : le message n'est pas compressé
+git clone depot.bundle depot && cd depot
+git branch -a
+git log --all --oneline -- .ci/
+git log --all -p -S'JETON_ADMIN'
+echo '<BASE64_DU_JETON>' | base64 -d
+```
+> Résolu à partir d'un dump hexadécimal : commandes à relancer sur le fichier d'origine pour confirmer.
+
+## Fil d'Ariane (EXIF)
+Relier photo, annonces et notes par le numéro de série (Fujifilm X-T30, `6B417416`).
+```bash
+exiftool photos/*.png | grep -E 'File Name|Camera Model|Serial'
+grep -l 6B417416 annonces/*.html
+grep -A2 kb_photo notes/*.html
+```
+Leurre : l'annonce 101 propose aussi un X-T30, avec un autre numéro. Les EXIF sont modifiables et ne prouvent pas seuls une culpabilité.
+
+## cage.zip (commentaire ZIP)
+Le code est dans le commentaire global de l'archive ; `perroquet.py` est un leurre.
+```bash
+unzip -z cage.zip
+echo '<HEX_DU_COMMENTAIRE>' | xxd -r -p
 ```
 
-## phare.png (bloc PNG personnalisé)
-Leurres : commentaire base64, faux flag après `IEND`, LSB rouge, ZIP caché (bloc `arCh`).
-Le vrai message est dans le bloc `phAr`, chiffré en XOR avec `bassam`. Script : [phare.py](phare.py)
+## pancarte.png (en-tête PNG abîmé)
+Signature effacée (octets 0 à 3) et `ihdr` en minuscules. Script : [repare_png.py](repare_png.py)
 
-## Lagune Noire (stegsnow, trafic, OpenSSL)
-1. `stegsnow manifeste.txt` (sans mot de passe) révèle un indice et un message `U2FsdGVkX1...` (`Salted__`).
-2. Le mot de passe est le jeton `debug` visible dans le trafic (requête qui obtient un 200) :
+## compte-rendu.pdf (métadonnées)
+`exiftool compte-rendu.pdf`, puis décoder en base64 les champs `Keywords` (indice) et `Author` (flag).
+
+## reseau.pcap (ARP spoofing)
+Vraie passerelle : `192.0.2.1` (`00:1e:58:c6:68:21`).
 ```bash
-tshark -r trafic.pcap -Y 'http.request.uri contains "debug"' -T fields -e frame.number -e ip.src -e http.request.uri
+tshark -r reseau.pcap -Y 'arp.opcode==2 && arp.src.proto_ipv4==192.0.2.1 && arp.src.hw_mac!=00:1e:58:c6:68:21' \
+  -T fields -e frame.number -e arp.src.hw_mac -e arp.dst.hw_mac | head
+tshark -r reseau.pcap -Y 'arp.opcode==1' -T fields -e arp.src.hw_mac -e arp.src.proto_ipv4
 ```
-3. Déchiffrement :
-```bash
-echo '<MESSAGE_BASE64>' | openssl enc -d -aes-256-cbc -pbkdf2 -a -A -pass pass:<JETON_DEBUG>
-```
+Usurpateur `b8:27:eb:ce:e4:7e`, premier poste trompé `192.0.2.21` (trame 142). La trame 69 est une fausse piste.
+
+## journal.log (exfiltration dans les logs)
+Lignes `xfer=ID seq=N/TOTAL data=BASE64`. Le transfert 4843 est un PNG, `aeac` un leurre. Le PNG affiche une chaîne hexadécimale à décoder avec `xxd -r -p`.
+Script : [reconstruit.py](reconstruit.py) (non exécuté lors de la résolution, faite à la main).
+
+## À retenir
+Lire toutes les sources, vérifier les CRC, révoquer tout secret publié, activer l'inspection ARP dynamique.
