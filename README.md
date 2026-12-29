@@ -1,39 +1,59 @@
-# Reverse
+# Cryptographie
 
-Travailler sur une copie et exécuter les binaires inconnus dans une VM isolée.
+## Tambour parleur de Kongodjan (César)
+Le début du texte ressemble à « Ici le tambour de Kongodjan » : X devient I, décalage de 15 (on avance de 11 pour déchiffrer).
+```python
+def dec(s, k=11):
+    return ''.join(chr((ord(c)-97+k)%26+97) if c.islower() else
+                   chr((ord(c)-65+k)%26+65) if c.isupper() else c for c in s)
+```
 
-## portes (ELF)
-Cent portes, une seule est la bonne.
-1. `file`, `strings -n 6`, `nm -C` : binaire non strippé, fonctions `main` et `verifie`. Les 100 chaînes visibles sont des leurres.
-2. `main` compare l'argument aux leurres, puis appelle `verifie`.
-3. `verifie` exige 26 caractères et teste 4 blocs de 8 octets : `bloc XOR cle == constante` (clé dans `.data`, 0x5020).
-4. Inversion : `bloc = constante XOR cle`, en petit-boutiste. Script : [portes.py](portes.py)
+## Poids à peser l'or (multi-encodages)
+Huit messages, un seul vrai.
 
-## chat (UPX + empreinte 64 bits)
-24 sauts H ou B.
-1. `upx -d chat -o chat_unpacked`
-2. `nm` et `objdump` : fonctions `empreinte`, `graine`, `dechiffre`, données `COFFRE`.
-3. Seulement 2^24 chemins : force brute en C. Script : [chat.c](chat.c) (`gcc -O2 chat.c -o chat_solve && ./chat_solve`)
+| Poids | Technique | Résultat |
+|---|---|---|
+| tortue | Base64 | leurre |
+| lion | hexadécimal | leurre |
+| caméléon | ROT13 | faux flag |
+| hibou | Base64 inversé | indice : l'araignée garde le vrai poids |
+| crocodile | Vigenère (clé `crocodile`) | leurre |
+| éléphant | XOR un octet (`t`) | faux flag |
+| araignée | AES-128-ECB, clé = MD5(`araignee`) | **vrai flag** |
+| serpent | rail fence, 3 rails | leurre |
 
-Le flag est chiffré avec le chemin : forcer le saut avec gdb ne suffit pas.
+```bash
+k=$(printf araignee | md5sum | cut -d' ' -f1)
+# remplacer la valeur ci-dessous par les 32 octets hexadécimaux complets du défi
+echo "<HEX_DU_DEFI>" | xxd -r -p | openssl enc -d -aes-128-ecb -K $k
+```
 
-## tambour (UPX, anti-debug, VM)
-32 caractères attendus.
-1. `upx -d tambour -o tambour_unpacked` : pas de symboles.
-2. `ptrace(PTRACE_TRACEME)` bloque gdb et strace : analyse statique.
-3. Bytecode à 0x2240 :
+## KpakpatoPay (Diffie-Hellman maison)
+`seed(3063)` rend les tirages reproductibles et `P = 199` est trop petit. La clé rejouée vaut 130.
+`c` est la liste des 29 entiers du reçu.
+```python
+from random import randint, seed
+seed(3063); P,G=199,150
+a=randint(P//2,P-2); b=randint(3,G-1)
+cle=pow(pow(G,b,P),a,P)
+m=[((v//37)^(cle&0xFF))//cle-22 for v in c]
+t=''.join(chr(((m[i]-i)%256)^ord('abidjan'[i%7])) for i in range(len(m)))
+print(t[8:]+t[:8])
+```
 
-| Opcode | Effet |
-|---|---|
-| `3c k` | charge le bloc k (16 octets) |
-| `7a k` | XOR avec la clé de ronde k |
-| `19` | S-box AES |
-| `e2` | permutation personnalisée (remplace ShiftRows) |
-| `55` | MixColumns |
-| `9d k` | compare au bloc attendu k |
-| `00` | fin |
+## Étude du notaire (ECDSA, nonces LCG)
+secp256k1, six signatures, `k(i+1) = ALPHA*k(i) + BETA mod n`.
+1. Chaque nonce est affine en `d` : `k_i = h_i/s_i + (r_i/s_i)*d`.
+2. Les différences `d_i = k(i+1) - k_i` forment une suite géométrique, donc `d(i+1)^2 = d_i * d(i+2)`.
+3. On obtient 3 polynômes de degré 2 en `d` ; leur PGCD donne la clé privée.
+4. Registre déchiffré en AES-256-CBC avec `SHA-256(d)`.
 
-4. Mini-AES à 4 rondes, inversée ronde par ronde. Script : [tambour.py](tambour.py)
+## Sage de Korhogo (ECDSA, nonces biaisés)
+Dix signatures ; les nonces font 192 bits au lieu de 256.
+1. `k_i = U_i + T_i*d mod n`, avec `T_i = r_i/s_i`, `U_i = z_i/s_i`, `k_i < 2^192`.
+2. Problème du nombre caché : réseau de dimension m+2, `B = 2^192`, `W = 2^64`, centrage par `B/2`.
+3. LLL puis BKZ (`fpylll`) ; l'avant-dernière coordonnée d'un vecteur court donne `d` au signe près.
+4. Validation : déchiffrement AES-256-CBC, clé `SHA-256(d)`, remplissage PKCS#7 valide.
 
 ## À retenir
-Commencer par `file` et `strings`, se méfier des chaînes visibles, préférer l'analyse statique face à l'anti-debug.
+Pas de cryptographie maison, pas de graine fixe. Un nonce ECDSA doit être uniforme, unique et imprévisible (ou RFC 6979).
